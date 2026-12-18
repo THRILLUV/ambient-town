@@ -138,6 +138,39 @@ describe('encodeMp3', () => {
     expect(file.length).toBeLessThan(seconds * 40_000 + 4 * 960)
   })
 
+  it('writes one channel as a mono file and a 96 kHz render at 48 kHz with the real encoder', async () => {
+    const mono = new Uint8Array(await encodeMp3({ channels: [sine(SAMPLE_RATE, 220)], sampleRate: SAMPLE_RATE }))
+    // The top two bits of the fourth byte are the channel mode: 11 is one channel.
+    expect(mono[3] >> 6).toBe(0b11)
+    const rate = 96000
+    const tone = Float32Array.from({ length: rate }, (_, frame) => 0.5 * Math.sin((2 * Math.PI * 220 * frame) / rate))
+    const brought = new Uint8Array(await encodeMp3({ channels: [tone, tone], sampleRate: rate }))
+    // Bits 3 and 2 of the third byte are the rate: 01 is 48 kHz in MPEG-1.
+    expect((brought[2] >> 2) & 0b11).toBe(0b01)
+    expect(brought.length % 960).toBe(0)
+    expect(brought.length).toBeGreaterThanOrEqual(40_000)
+  })
+
+  it('writes a sample that is not a number as silence and still writes the whole file', async () => {
+    const frames = 2 * SAMPLE_RATE
+    const left = sine(frames, 220)
+    const right = sine(frames, 277)
+    left[1000] = Number.NaN
+    right[50_000] = Number.POSITIVE_INFINITY
+    left[70_000] = Number.NEGATIVE_INFINITY
+    const file = new Uint8Array(await encodeMp3({ channels: [left, right], sampleRate: SAMPLE_RATE }))
+    expect(file[0]).toBe(0xff)
+    expect(file.length % 960).toBe(0)
+    expect(file.length).toBeGreaterThanOrEqual(2 * 40_000)
+  })
+
+  it('writes the same bytes for the same render twice', async () => {
+    const render = { channels: [sine(SAMPLE_RATE, 220), sine(SAMPLE_RATE, 330, 0.3)], sampleRate: SAMPLE_RATE }
+    const first = new Uint8Array(await encodeMp3(render))
+    const second = new Uint8Array(await encodeMp3(render))
+    expect(second).toEqual(first)
+  })
+
   // Under 32 kHz the format has no 320 kbps: the real encoder writes the most the rate holds, and
   // `mp3BitrateKbps` is what is said of the file, so the two are held together here.
   it('names the bit rate the real encoder writes at each rate a device may run at', async () => {

@@ -1,9 +1,11 @@
 // An MP3 of a render, for passing a piece on: a tenth of the WAV's size.
 //
-// The encoder is LAME, compiled to WebAssembly (wasm-media-encoders). It is
-// fetched the first time an MP3 is asked for, so a page that never exports
-// one never loads it. It takes the render's float samples as they are, so
-// nothing is rounded to 16 bits on the way in.
+// The encoder is a fork of LAME that searches harder for where the bits of
+// each frame do the most good, compiled to WebAssembly (mp3-encoder.mjs; how
+// it is built is in mp3-encoder/README.md). It is fetched the first time an
+// MP3 is asked for, so a page that never exports one never loads it. It takes
+// the render's float samples as they are, so nothing is rounded to 16 bits on
+// the way in.
 //
 // Constant bit rate at 320 kbps, the highest MP3 has: the file is for
 // listening, and a listener cannot ask for the bits back. An MP3 holds 32,
@@ -73,9 +75,55 @@ export function mp3BitrateKbps(sampleRate: number): number {
   return written >= MP3_RATES[0] / 2 ? 160 : 64
 }
 
+/** The library's word for a call, as an error the export can show. */
+function checked(what: string, result: number): number {
+  if (result < 0) throw new Error(`The MP3 encoder could not ${what} (error ${result}).`)
+  return result
+}
+
 async function loadEncoder(): Promise<Mp3EncoderLike> {
-  const { createMp3Encoder } = await import('wasm-media-encoders')
-  return (await createMp3Encoder()) as Mp3EncoderLike
+  const { default: createModule } = await import('./mp3-encoder.mjs')
+  // A module of its own for each file: its memory goes with it.
+  const module = await createModule()
+  const chunkFrames = module._enc_chunk_frames()
+  let encoder = 0
+  let channels = 0
+  const output = (bytes: number): Uint8Array => {
+    const at = module._enc_output(encoder)
+    return module.HEAPU8.subarray(at, at + bytes)
+  }
+  return {
+    configure({ sampleRate, channels: count, bitrate, outputSampleRate }) {
+      encoder = module._enc_create(sampleRate, outputSampleRate ?? sampleRate, count, bitrate)
+      if (encoder === 0) throw new Error(`The MP3 encoder refused ${count} channels at ${sampleRate} Hz and ${bitrate} kbps.`)
+      channels = count
+    },
+    encode(samples) {
+      const frames = samples[0]?.length ?? 0
+      const parts: Uint8Array[] = []
+      for (let at = 0; at < frames; at += chunkFrames) {
+        const end = Math.min(frames, at + chunkFrames)
+        for (let channel = 0; channel < channels; channel++) {
+          module.HEAPF32.set(samples[channel].subarray(at, end), module._enc_input(encoder, channel) >> 2)
+        }
+        parts.push(output(checked('encode', module._enc_encode(encoder, end - at))).slice())
+      }
+      if (parts.length === 1) return parts[0]
+      const joined = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0))
+      let offset = 0
+      for (const part of parts) {
+        joined.set(part, offset)
+        offset += part.length
+      }
+      return joined
+    },
+    finalize() {
+      const last = output(checked('finish the file', module._enc_flush(encoder))).slice()
+      module._enc_free(encoder)
+      encoder = 0
+      return last
+    },
+  }
 }
 
 const turn = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))

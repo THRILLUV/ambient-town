@@ -88,4 +88,6 @@ Not on the list? Then it's a no, and you know before you start. [Read the terms]
 
 The desktop plug-in host is built from `@kieranklaassen/live-mix/native/host` with [JUCE](https://juce.com) (AGPLv3 unless under a commercial JUCE license) and [Ableton Link](https://github.com/Ableton/link) (GPLv2+ unless built with `--no-link` or Ableton's proprietary license). Those terms apply to compiled desktop binaries you distribute.
 
+Exported MP3s are written by [FLAME](https://github.com/marcoarment/flame), a fork of the LAME encoder under the LGPL (version 2 or later), compiled to WebAssembly in `app/frontend/audio/mp3-encoder.mjs`. [mp3-encoder/README.md](mp3-encoder/README.md) says where its source is and how the module is built.
+
 [![Every Frontier. Made by Every's Frontier team. Subscribe to Every](https://frontier.every.to/badge/v2/strip.svg)](https://every.to/subscribe?utm_source=frontier&utm_medium=readme&utm_content=ambient-town_footer)
