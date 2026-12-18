@@ -88,10 +88,9 @@ function checked(what: string, result: number): number {
   return result
 }
 
-/** The compiled encoder, a module of its own for each file. */
+/** The compiled encoder, a module of its own for each file: its memory goes with it. */
 export async function loadMp3Encoder(): Promise<Mp3EncoderLike> {
   const { default: createModule } = await import('./mp3-encoder.mjs')
-  // A module of its own for each file: its memory goes with it.
   const module = await createModule()
   const chunkFrames = module._enc_chunk_frames()
   let encoder = 0
@@ -130,26 +129,37 @@ const turn = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0
 /**
  * Encodes `audio` as an MP3: its first two channels, or the one it has. In a
  * browser the work is done in a worker (mp3-worker.ts), on a copy of the
- * sound; a test that hands in its own encoder, and a place with no workers,
- * have it done here.
+ * sound; a test that hands in its own encoder, a place with no workers and a
+ * page whose worker will not start have it done on this thread.
  */
 export async function encodeMp3(audio: PlanarAudio, options: Mp3Options = {}): Promise<ArrayBuffer> {
   if (options.createEncoder || typeof Worker === 'undefined') return encodeMp3Here(audio, options)
-  const channels = audio.channels.slice(0, 2).map((channel) => channel.slice())
-  if ((channels[0]?.length ?? 0) === 0) throw new Error('There is no sound to write to an MP3.')
-  const worker = new Worker(new URL('./mp3-worker.ts', import.meta.url), { type: 'module', name: 'ambient-live-mp3' })
+  if ((audio.channels[0]?.length ?? 0) === 0) throw new Error('There is no sound to write to an MP3.')
+  let worker: Worker
+  try {
+    worker = new Worker(new URL('./mp3-worker.ts', import.meta.url), { type: 'module', name: 'ambient-live-mp3' })
+  } catch {
+    // A page that may not start a worker still gets its file, on its own thread.
+    return encodeMp3Here(audio, options)
+  }
   try {
     return await new Promise<ArrayBuffer>((resolve, reject) => {
+      let heard = false
       worker.onmessage = (event: MessageEvent<Mp3Answer>) => {
+        heard = true
         const answer = event.data
         if ('progress' in answer) options.onProgress?.(answer.progress)
         else if (answer.ok) resolve(answer.bytes)
         else reject(new Error(answer.error))
       }
+      worker.onmessageerror = () => reject(new Error('The MP3 encoder gave an answer the page could not read.'))
       worker.onerror = (event) => {
         event.preventDefault()
-        reject(new Error(`The MP3 encoder could not start${event.message ? `: ${event.message}` : ''}.`))
+        // A worker the browser would not start: the page's own thread writes the file.
+        if (!heard) resolve(encodeMp3Here(audio, options))
+        else reject(new Error(`The MP3 encoder stopped${event.message ? `: ${event.message}` : ''}.`))
       }
+      const channels = audio.channels.slice(0, 2).map((channel) => channel.slice())
       const ask: Mp3Ask = { channels, sampleRate: audio.sampleRate }
       worker.postMessage(ask, channels.map((channel) => channel.buffer))
     })

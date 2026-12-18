@@ -1,9 +1,10 @@
 // The MP3 of a render: what the encoder is asked for, that its output is
 // kept whole, and that the real encoder writes a file a player reads.
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { MP3_BITRATE_KBPS, encodeMp3, mp3BitrateKbps, mp3SampleRate, type Mp3EncoderLike } from './mp3'
+import { MP3_BITRATE_KBPS, encodeMp3, loadMp3Encoder, mp3BitrateKbps, mp3SampleRate, type Mp3EncoderLike } from './mp3'
+import type { Mp3Answer, Mp3Ask } from './mp3-worker'
 
 const SAMPLE_RATE = 48000
 
@@ -189,5 +190,88 @@ describe('encodeMp3', () => {
     expect(written).toEqual({ 48000: 320, 44100: 320, 32000: 320, 24000: 160, 22050: 160, 16000: 160, 8000: 64 })
     for (const [rate, kbps] of Object.entries(written)) expect(mp3BitrateKbps(Number(rate)), rate).toBe(kbps)
     expect(mp3BitrateKbps(96000)).toBe(MP3_BITRATE_KBPS)
+  })
+})
+
+/** A stand-in for the browser's worker: it answers as it is told, or does not start. */
+function stubWorker(behave: 'answer' | 'refuse-answer' | 'throw' | 'fail-to-start') {
+  const seen: { ask?: Mp3Ask; transfer?: Transferable[]; terminated: number } = { terminated: 0 }
+  class FakeWorker {
+    onmessage: ((event: { data: Mp3Answer }) => void) | null = null
+    onmessageerror: (() => void) | null = null
+    onerror: ((event: { message: string; preventDefault(): void }) => void) | null = null
+    constructor() {
+      if (behave === 'throw') throw new Error('workers are not allowed here')
+    }
+    postMessage(ask: Mp3Ask, transfer: Transferable[]) {
+      seen.ask = ask
+      seen.transfer = transfer
+      queueMicrotask(() => {
+        if (behave === 'fail-to-start') {
+          this.onerror?.({ message: 'blocked', preventDefault() {} })
+          return
+        }
+        this.onmessage?.({ data: { progress: 0.5 } })
+        if (behave === 'answer') this.onmessage?.({ data: { ok: true, bytes: new Uint8Array([0xff, 0xfb, 7]).buffer } })
+        else this.onmessage?.({ data: { ok: false, error: 'The MP3 encoder could not encode (error -1).' } })
+      })
+    }
+    terminate() {
+      seen.terminated += 1
+    }
+  }
+  vi.stubGlobal('Worker', FakeWorker)
+  return seen
+}
+
+describe('encodeMp3 in a worker', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('hands the worker a copy of the sound, passes on how far it is, and gives back its file', async () => {
+    const seen = stubWorker('answer')
+    const left = sine(1000, 220)
+    const told: number[] = []
+    const file = await encodeMp3({ channels: [left, sine(1000, 330), sine(1000, 440)], sampleRate: SAMPLE_RATE }, {
+      onProgress: (fraction) => told.push(fraction),
+    })
+    expect([...new Uint8Array(file)]).toEqual([0xff, 0xfb, 7])
+    expect(told).toEqual([0.5])
+    expect(seen.ask?.channels).toHaveLength(2)
+    expect(seen.ask?.sampleRate).toBe(SAMPLE_RATE)
+    // The render keeps its own sound: what went over is a copy.
+    expect(seen.transfer).not.toContain(left.buffer)
+    expect(left.length).toBe(1000)
+    expect(seen.terminated).toBe(1)
+  })
+
+  it('says what the worker could not do, and lets the worker go', async () => {
+    const seen = stubWorker('refuse-answer')
+    await expect(encodeMp3({ channels: [sine(1000, 220)], sampleRate: SAMPLE_RATE })).rejects.toThrow(/could not encode/)
+    expect(seen.terminated).toBe(1)
+  })
+
+  it.each(['throw', 'fail-to-start'] as const)('writes the file on this thread when the worker will not start (%s)', async (behave) => {
+    stubWorker(behave)
+    const file = new Uint8Array(await encodeMp3({ channels: [sine(SAMPLE_RATE / 4, 220)], sampleRate: SAMPLE_RATE }))
+    expect(file[0]).toBe(0xff)
+    expect(file.length % 960).toBe(0)
+  })
+
+  it('has no file for nothing, and starts no worker for it', async () => {
+    const seen = stubWorker('answer')
+    await expect(encodeMp3({ channels: [new Float32Array(0)], sampleRate: SAMPLE_RATE })).rejects.toThrow(/no sound/)
+    expect(seen.ask).toBeUndefined()
+  })
+})
+
+describe('the compiled encoder', () => {
+  it('refuses a chunk larger than its input buffers, and channels it cannot write', async () => {
+    const encoder = await loadMp3Encoder()
+    expect(() => encoder.configure({ sampleRate: SAMPLE_RATE, channels: 3 as 2, bitrate: MP3_BITRATE_KBPS })).toThrow(/refused 3 channels/)
+    encoder.configure({ sampleRate: SAMPLE_RATE, channels: 1, bitrate: MP3_BITRATE_KBPS })
+    expect(() => encoder.encode([new Float32Array(SAMPLE_RATE + 1)])).toThrow(/takes 48000 frames at a time, not 48001/)
+    expect(encoder.encode([new Float32Array(SAMPLE_RATE)])).toBeInstanceOf(Uint8Array)
   })
 })

@@ -64,7 +64,8 @@ channel it ran at 39 times, where the old one ran at 73. The encoder runs in a
 worker of its own (`app/frontend/audio/mp3-worker.ts`), on a copy of the
 render, so the page goes on drawing while it works and a hidden tab, whose
 timers the browser slows, does not slow it. The old encoder ran on the page's
-thread, a second of sound at a time.
+thread, a second of sound at a time. Where the page may not start the worker,
+it encodes on its own thread as before, a quarter of a second at a time.
 
 The module is 672 KB, 296 KB as the server sends it compressed, in a chunk of
 its own that only an MP3 loads. The WebAssembly is in it as base64, so the
@@ -85,8 +86,10 @@ file is text.
   and the two were the same bytes. It encoded at 8, 16, 22.05, 24, 32, 44.1
   and 48 kHz, and from 88.2 and 96 kHz, in stereo and in one channel.
 - Not tried: the Mac app, Safari, a phone, and a piece longer than about two
-  minutes. The scripts that measured are in the project's files under
-  `ambient-live/mp3-encoder/`, with the scores.
+  minutes. The scripts that measured, a render rig and a numpy port of the
+  benchmark's measures, are not in this repository: they and the scores are
+  kept in the shared files of the project the work was done in, under
+  `ambient-live/mp3-encoder/`.
 - Considered and not built: WebAssembly's vector instructions. With them the
   library's build picks code written for a desktop processor's own vector
   instructions, which does not compile for WebAssembly.

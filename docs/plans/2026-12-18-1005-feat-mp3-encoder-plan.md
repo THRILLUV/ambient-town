@@ -48,7 +48,7 @@ Truth
 ### Scope Boundaries
 
 - No new control and no change to the export panel, Publish or the agent's tools: the bit rate stays 320 kbps.
-- Deferred: a smaller-size choice (96 or 128 kbps), where this encoder gains the most; a gapless (Info/LAME) tag; the encoder in a worker.
+- Deferred: a smaller-size choice (96 or 128 kbps), where this encoder gains the most; a gapless (Info/LAME) tag. (The encoder in a worker, deferred here, was built after review: the new encoder is about five times slower, which held up the page.)
 
 ### Assumptions
 
@@ -59,7 +59,7 @@ Truth
 
 ### Key Technical Decisions
 
-- KTD1. One single-file ES module, built by Emscripten with `-sMODULARIZE -sEXPORT_ES6 -sSINGLE_FILE -sENVIRONMENT=web,worker,node -sALLOW_MEMORY_GROWTH -O3`, committed as `app/frontend/audio/mp3-encoder.mjs`. It loads the same way in the page, the Mac app's standalone build and Vitest's Node, with no `?url` asset and no fetch path to set up; the cost is base64 size, which the old package paid too (about 780 KB).
+- KTD1. One single-file ES module, built by Emscripten with `-sMODULARIZE -sEXPORT_ES6 -sSINGLE_FILE -sENVIRONMENT=web,worker -sALLOW_MEMORY_GROWTH -O3` (and a megabyte of stack, with the WebAssembly as base64), committed as `app/frontend/audio/mp3-encoder.mjs`. It loads the same way in the page, the Mac app's standalone build and Vitest's Node (which loads a web build), with no `?url` asset and no fetch path to set up; the cost is base64 size, which the old package paid too (about 780 KB).
 - KTD2. A small C wrapper, `mp3-encoder/encoder.c`, owns the LAME calls: create with input rate, output rate, channels and bit rate; hand out one float buffer per channel of a fixed chunk; encode a chunk; flush; free. It calls `lame_encode_buffer_ieee_float` and zeroes non-finite samples first (R4). `mp3.ts` keeps `Mp3EncoderLike` and wraps the module in it, so `encodeMp3`, its slicing and its tests stay.
 - KTD3. No Info/Xing frame (`lame_set_bWriteVbrTag(0)`), as today's files have none; the first bytes are an audio frame and the length is whole frames.
 - KTD4. The build script clones the encoder's source and checks out commit `28370fe33d6177208f731a3ef1f290605d117a04`, verifying `git rev-parse HEAD`; the source is not vendored (the quantizer header alone is 816 KB). It requires Emscripten 7.0.5 and checks the version before building. The commit and Emscripten version are written at the top of the generated module.
