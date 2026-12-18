@@ -10,10 +10,12 @@ to WebAssembly. Its files are plain constant-bit-rate MP3s.
 - `script/build-mp3-encoder` clones the library at a pinned commit, builds it
   with Emscripten 7.0.5 and links it with `encoder.c` into
   `app/frontend/audio/mp3-encoder.mjs`, one ES module with the WebAssembly in
-  it. The module is committed, so the app builds without Emscripten. Two
+  it as base64, so git and a review see a text file. The module is committed, so the app builds without Emscripten. Two
   builds with the same commit and the same Emscripten give the same bytes.
 - `app/frontend/audio/mp3.ts` is the module's one caller. It loads it the
   first time an MP3 is asked for.
+
+What was measured of it, and what it costs: [docs/mp3-encoder.md](../docs/mp3-encoder.md).
 
 ## License
 

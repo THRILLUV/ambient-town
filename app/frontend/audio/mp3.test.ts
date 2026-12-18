@@ -51,18 +51,18 @@ describe('mp3SampleRate', () => {
 })
 
 describe('encodeMp3', () => {
-  it('hands the render over a second at a time and keeps every byte the encoder gave, in order', async () => {
+  it('hands the render over a quarter of a second at a time and keeps every byte the encoder gave, in order', async () => {
     const fake = fakeEncoder()
-    const frames = 2.5 * SAMPLE_RATE
+    const frames = 0.625 * SAMPLE_RATE
     const file = await encodeMp3(
       { channels: [sine(frames, 220), sine(frames, 330)], sampleRate: SAMPLE_RATE },
       { createEncoder: async () => fake.encoder },
     )
     expect(fake.configured()).toEqual({ sampleRate: SAMPLE_RATE, channels: 2, bitrate: MP3_BITRATE_KBPS })
     expect(fake.calls).toEqual([
-      { channels: 2, frames: SAMPLE_RATE },
-      { channels: 2, frames: SAMPLE_RATE },
-      { channels: 2, frames: SAMPLE_RATE / 2 },
+      { channels: 2, frames: SAMPLE_RATE / 4 },
+      { channels: 2, frames: SAMPLE_RATE / 4 },
+      { channels: 2, frames: SAMPLE_RATE / 8 },
     ])
     // The encoder wrote each answer over the last: a copy of each was taken in time.
     expect([...new Uint8Array(file)]).toEqual([1, 2, 3, 255, 254])
@@ -99,11 +99,11 @@ describe('encodeMp3', () => {
     let pauses = 0
     let clock = 0
     await encodeMp3(
-      { channels: [sine(4 * SAMPLE_RATE, 220)], sampleRate: SAMPLE_RATE },
+      { channels: [sine(SAMPLE_RATE, 220)], sampleRate: SAMPLE_RATE },
       {
         createEncoder: async () => fake.encoder,
         onProgress: (fraction) => told.push(fraction),
-        // Every second of sound takes the encoder 30 ms: a pause after each.
+        // Every quarter of a second of sound takes the encoder 30 ms: a pause after each.
         now: () => (clock += 30),
         pause: async () => {
           pauses += 1

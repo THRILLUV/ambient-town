@@ -27,8 +27,12 @@ export const MP3_BITRATE_KBPS = 320
 /** The rates an MP3 holds at full bit rate (MPEG-1). */
 const MP3_RATES = [32000, 44100, 48000] as const
 
-/** How much is handed to the encoder at a time: a second at 48 kHz. */
-const CHUNK_FRAMES = 48000
+/**
+ * How much is handed to the encoder at a time: a quarter of a second at
+ * 48 kHz, which the encoder takes about 30 ms over on a 2.1 GHz processor.
+ * The page draws only between two of these.
+ */
+const CHUNK_FRAMES = 12000
 /** How long the encoder runs before the page gets a turn to draw. */
 const SLICE_MS = 24
 

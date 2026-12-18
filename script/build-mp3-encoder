@@ -3,12 +3,15 @@
 # a pinned commit of https://github.com/marcoarment/flame (a fork of the LAME
 # encoder, LGPL 2) and the wrapper in mp3-encoder/encoder.c.
 #
-# Requires Emscripten 7.0.5 (emsdk), git and make. The output is one ES module
-# with the WebAssembly inside it, so the page, the Mac app and the tests load
-# it the same way. It is committed, so the app builds without Emscripten.
+# Requires Emscripten 7.0.5 (emsdk), git and make. The output is one ES
+# module with the WebAssembly in it as base64, so the page, the Mac app and
+# the tests (Node, which runs it as a page would) load it the same way, and
+# it is plain text whatever it is served as. It is committed, so the app
+# builds without Emscripten. The same commit and the same Emscripten give the
+# same bytes.
+#
 # The encoder's search keeps large tables on the stack, past Emscripten's
 # default of 64 KB, so the stack is a megabyte.
-# The same commit and the same Emscripten give the same bytes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -65,7 +68,8 @@ emcc \
   -s MODULARIZE=1 \
   -s EXPORT_ES6=1 \
   -s SINGLE_FILE=1 \
-  -s ENVIRONMENT=web,worker,node \
+  -s SINGLE_FILE_BINARY_ENCODE=0 \
+  -s ENVIRONMENT=web,worker \
   -s ALLOW_MEMORY_GROWTH=1 \
   -s STACK_SIZE=1048576 \
   -s FILESYSTEM=0 \
