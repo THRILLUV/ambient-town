@@ -60,10 +60,11 @@ It is slower. On the container's processor (an Intel Xeon at 2.10 GHz, in
 Node) it encoded a stereo piece at 8 to 9 times as fast as it plays, where the
 old one ran at 29 to 48 times: about five times slower. An eight-minute piece
 takes about 53 seconds to become an MP3 there, after its render. In one
-channel it ran at 39 times, where the old one ran at 73. The encoder runs on
-the page's thread, as the old one did, and is handed a quarter of a second of
-sound at a time (it was a second), so the page still gets a turn to draw
-about every 30 ms there.
+channel it ran at 39 times, where the old one ran at 73. The encoder runs in a
+worker of its own (`app/frontend/audio/mp3-worker.ts`), on a copy of the
+render, so the page goes on drawing while it works and a hidden tab, whose
+timers the browser slows, does not slow it. The old encoder ran on the page's
+thread, a second of sound at a time.
 
 The module is 672 KB, 296 KB as the server sends it compressed, in a chunk of
 its own that only an MP3 loads. The WebAssembly is in it as base64, so the
@@ -76,10 +77,10 @@ file is text.
   48 kHz in whole 960-byte frames, a render with NaN and infinite samples is
   still a whole file, and the same render twice gives the same bytes.
 - In headless Chromium, on the standalone build: piece 1 exported as Both
-  through `export_audio`, 101 seconds; the MP3 decoded in the page
-  (`decodeAudioData`, 101.07 s, two channels) and by ffmpeg with no error,
-  320 kbps, 44.1 kHz. That export took 77 seconds for the render and both
-  files together.
+  through `export_audio`, 101 seconds, with the MP3 written in its worker;
+  the MP3 decoded in the page (`decodeAudioData`, 101.07 s, two channels) and
+  by ffmpeg with no error, 320 kbps, 44.1 kHz. That export took 71 seconds
+  for the render and both files together.
 - The module was built twice from the same commit with the same Emscripten,
   and the two were the same bytes. It encoded at 8, 16, 22.05, 24, 32, 44.1
   and 48 kHz, and from 88.2 and 96 kHz, in stereo and in one channel.

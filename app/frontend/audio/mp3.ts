@@ -22,6 +22,8 @@
 
 import type { PlanarAudio } from '@kieranklaassen/live-mix'
 
+import type { Mp3Answer, Mp3Ask } from './mp3-worker'
+
 export const MP3_BITRATE_KBPS = 320
 
 /** The rates an MP3 holds at full bit rate (MPEG-1). */
@@ -30,7 +32,8 @@ const MP3_RATES = [32000, 44100, 48000] as const
 /**
  * How much is handed to the encoder at a time: a quarter of a second at
  * 48 kHz, which the encoder takes about 30 ms over on a 2.1 GHz processor.
- * The page draws only between two of these.
+ * Where it runs on the page's own thread, the page draws only between two of
+ * these.
  */
 const CHUNK_FRAMES = 12000
 /** How long the encoder runs before the page gets a turn to draw. */
@@ -85,7 +88,8 @@ function checked(what: string, result: number): number {
   return result
 }
 
-async function loadEncoder(): Promise<Mp3EncoderLike> {
+/** The compiled encoder, a module of its own for each file. */
+export async function loadMp3Encoder(): Promise<Mp3EncoderLike> {
   const { default: createModule } = await import('./mp3-encoder.mjs')
   // A module of its own for each file: its memory goes with it.
   const module = await createModule()
@@ -104,24 +108,15 @@ async function loadEncoder(): Promise<Mp3EncoderLike> {
     },
     encode(samples) {
       const frames = samples[0]?.length ?? 0
-      const parts: Uint8Array[] = []
-      for (let at = 0; at < frames; at += chunkFrames) {
-        const end = Math.min(frames, at + chunkFrames)
-        for (let channel = 0; channel < channels; channel++) {
-          module.HEAPF32.set(samples[channel].subarray(at, end), module._enc_input(encoder, channel) >> 2)
-        }
-        parts.push(output(checked('encode', module._enc_encode(encoder, end - at))).slice())
+      // The encoder's input buffers hold one chunk: more would be written past them.
+      if (frames > chunkFrames) throw new Error(`The MP3 encoder takes ${chunkFrames} frames at a time, not ${frames}.`)
+      for (let channel = 0; channel < channels; channel++) {
+        module.HEAPF32.set(samples[channel], module._enc_input(encoder, channel) >> 2)
       }
-      if (parts.length === 1) return parts[0]
-      const joined = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0))
-      let offset = 0
-      for (const part of parts) {
-        joined.set(part, offset)
-        offset += part.length
-      }
-      return joined
+      return output(checked('encode', module._enc_encode(encoder, frames)))
     },
     finalize() {
+      // A copy before the encoder is freed: the allocator writes into what it frees.
       const last = output(checked('finish the file', module._enc_flush(encoder))).slice()
       module._enc_free(encoder)
       encoder = 0
@@ -133,17 +128,47 @@ async function loadEncoder(): Promise<Mp3EncoderLike> {
 const turn = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
 /**
- * Encodes `audio` as an MP3: its first two channels, or the one it has. The
- * work is cut into slices with a pause between them, so the page goes on
- * drawing and can show how far it is.
+ * Encodes `audio` as an MP3: its first two channels, or the one it has. In a
+ * browser the work is done in a worker (mp3-worker.ts), on a copy of the
+ * sound; a test that hands in its own encoder, and a place with no workers,
+ * have it done here.
  */
 export async function encodeMp3(audio: PlanarAudio, options: Mp3Options = {}): Promise<ArrayBuffer> {
+  if (options.createEncoder || typeof Worker === 'undefined') return encodeMp3Here(audio, options)
+  const channels = audio.channels.slice(0, 2).map((channel) => channel.slice())
+  if ((channels[0]?.length ?? 0) === 0) throw new Error('There is no sound to write to an MP3.')
+  const worker = new Worker(new URL('./mp3-worker.ts', import.meta.url), { type: 'module', name: 'ambient-live-mp3' })
+  try {
+    return await new Promise<ArrayBuffer>((resolve, reject) => {
+      worker.onmessage = (event: MessageEvent<Mp3Answer>) => {
+        const answer = event.data
+        if ('progress' in answer) options.onProgress?.(answer.progress)
+        else if (answer.ok) resolve(answer.bytes)
+        else reject(new Error(answer.error))
+      }
+      worker.onerror = (event) => {
+        event.preventDefault()
+        reject(new Error(`The MP3 encoder could not start${event.message ? `: ${event.message}` : ''}.`))
+      }
+      const ask: Mp3Ask = { channels, sampleRate: audio.sampleRate }
+      worker.postMessage(ask, channels.map((channel) => channel.buffer))
+    })
+  } finally {
+    worker.terminate()
+  }
+}
+
+/**
+ * Encodes `audio` as an MP3 on this thread. The work is cut into slices with
+ * a pause between them, so the page goes on drawing and can show how far it is.
+ */
+export async function encodeMp3Here(audio: PlanarAudio, options: Mp3Options = {}): Promise<ArrayBuffer> {
   const channels = audio.channels.slice(0, 2)
   const frames = channels[0]?.length ?? 0
   if (frames === 0) throw new Error('There is no sound to write to an MP3.')
   const now = options.now ?? (() => performance.now())
   const pause = options.pause ?? turn
-  const encoder = await (options.createEncoder ?? loadEncoder)()
+  const encoder = await (options.createEncoder ?? loadMp3Encoder)()
   const outputSampleRate = mp3SampleRate(audio.sampleRate)
   encoder.configure({
     sampleRate: audio.sampleRate,
